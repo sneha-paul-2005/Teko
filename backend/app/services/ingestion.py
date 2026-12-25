@@ -9,15 +9,16 @@ from app.models.enums import AuditActor, AuditStage, CaseKind, CaseStatus, Payme
 FINISHED = (CaseStatus.resolved, CaseStatus.closed)
 
 
-def ingest_razorpay_event(db: Session, merchant: Merchant, event_id: str, payload: dict) -> dict:
+def ingest_razorpay_event(db: Session, merchant: Merchant, event_id: str, payload: dict,
+                          source: str = "razorpay") -> dict:
     # Include the merchant ID so one merchant's events can never block another's.
     key = f"{merchant.id}:{event_id}"
-    seen = select(RawEvent.id).where(RawEvent.source == "razorpay", RawEvent.event_id == key)
+    seen = select(RawEvent.id).where(RawEvent.source == source, RawEvent.event_id == key)
     if db.scalar(seen):
         return {"status": "duplicate"}
 
     try:
-        result = _process(db, merchant, key, payload)
+        result = _process(db, merchant, key, payload, source)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -27,9 +28,9 @@ def ingest_razorpay_event(db: Session, merchant: Merchant, event_id: str, payloa
     return result
 
 
-def _process(db: Session, merchant: Merchant, key: str, payload: dict) -> dict:
+def _process(db: Session, merchant: Merchant, key: str, payload: dict, source: str) -> dict:
     event_type = str(payload.get("event", "unknown"))[:100]
-    raw = RawEvent(merchant_id=merchant.id, source="razorpay", event_id=key,
+    raw = RawEvent(merchant_id=merchant.id, source=source, event_id=key,
                    event_type=event_type, payload=payload)
     db.add(raw)
     db.flush()
@@ -95,7 +96,8 @@ def _process(db: Session, merchant: Merchant, key: str, payload: dict) -> dict:
 
     db.add(AuditLog(merchant_id=merchant.id, case_id=case.id, stage=AuditStage.ingestion,
                     actor=AuditActor.system, decision=decision, reason=reason,
-                    details={"payment_id": payment_id, "error_code": payment.error_code}))
+                    details={"payment_id": payment_id, "error_code": payment.error_code,
+                             "error_reason": entity.get("error_reason")}))
     db.flush()
     return {"status": status, "case_id": str(case.id)}
 

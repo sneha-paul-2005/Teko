@@ -8,7 +8,7 @@ import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -32,7 +32,27 @@ def deliver(action: Action) -> dict:
     return {"simulated": True}
 
 
-def execute(db: Session, action: Action, now: datetime) -> str:
+def _too_soon(db: Session, case: Case, now: datetime) -> datetime | None:
+    """If this customer got a message within the cooldown, returns when the next one is allowed."""
+    if not case.customer_id:
+        return None
+    last = db.scalar(
+        select(func.max(Action.executed_at)).join(Case, Action.case_id == Case.id).where(
+            Case.customer_id == case.customer_id,
+            Action.merchant_id == case.merchant_id,
+            Action.status == ActionStatus.done,
+            Action.action_type != ActionType.escalate))
+    if not last:
+        return None
+    if last.tzinfo is None:  # SQLite (used in tests) drops the time zone
+        last = last.replace(tzinfo=timezone.utc)
+    merchant = db.get(Merchant, case.merchant_id)
+    policy = {**DEFAULT_POLICY, **(merchant.policy or {})}
+    allowed = last + timedelta(hours=policy["cooldown_hours"])
+    return allowed if allowed > now else None
+
+
+def execute(db: Session, action: Action, now: datetime, ignore_cooldown: bool = False) -> str:
     case = db.get(Case, action.case_id)
     customer = db.get(Customer, case.customer_id) if case.customer_id else None
     contact = action.action_type != ActionType.escalate
@@ -48,6 +68,13 @@ def execute(db: Session, action: Action, now: datetime) -> str:
         action.status = ActionStatus.cancelled
         record(db, case, AuditStage.action, AuditActor.system, "cancelled", stop)
         return "cancelled"
+
+    # Overdue actions must not all go out together, for example after the app was switched off.
+    if contact and not ignore_cooldown and (allowed := _too_soon(db, case, now)):
+        action.scheduled_for = case.next_action_at = allowed
+        record(db, case, AuditStage.action, AuditActor.system, "postponed",
+               "Customer was contacted recently", {"scheduled_for": allowed.isoformat()})
+        return "postponed"
 
     try:
         result = deliver(action)
@@ -84,7 +111,7 @@ def execute_due(db: Session, now: datetime | None = None, include_future: bool =
     results: Counter = Counter()
     # One at a time, saved immediately: a crash or a second worker cannot repeat finished work.
     while action := db.scalar(query):
-        results[execute(db, action, now)] += 1
+        results[execute(db, action, now, ignore_cooldown=include_future)] += 1
         db.commit()
     return results
 

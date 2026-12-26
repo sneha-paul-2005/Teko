@@ -23,6 +23,9 @@ class Settings(BaseSettings):
 
     secret_key: str = "change-me"
 
+    scheduler_enabled: bool = True
+    scheduler_minutes: int = 5
+
     model_config = SettingsConfigDict(env_file=(BACKEND_DIR.parent / ".env", BACKEND_DIR / ".env"), extra="ignore")
 
 

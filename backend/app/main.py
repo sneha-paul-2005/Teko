@@ -1,9 +1,21 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.api import events, health, webhooks
 from app.core.config import settings
+from app.workers.scheduler import start_scheduler
 
-app = FastAPI(title=settings.app_name)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    scheduler = start_scheduler() if settings.scheduler_enabled else None
+    yield
+    if scheduler:
+        scheduler.shutdown()
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
 app.include_router(health.router)
 app.include_router(webhooks.router)

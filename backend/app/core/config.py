@@ -17,6 +17,7 @@ class Settings(BaseSettings):
 
     groq_api_key: str = ""
     gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
     email_api_key: str = ""
     email_from: str = "recovery@example.com"
 

@@ -22,6 +22,11 @@ SCENARIOS = [
     (10, "upi", "GATEWAY_ERROR", "payment_timed_out", "The payment timed out on the network"),
     (10, "card", "BAD_REQUEST_ERROR", "card_expired", "The card has expired"),
     (10, "card", "BAD_REQUEST_ERROR", "payment_failed", "Payment processing failed"),  # unclear on purpose
+    # Vague reason but a telling description: the fixed rules miss these, so the AI step gets them.
+    (3, "upi", "BAD_REQUEST_ERROR", "payment_failed", "Not enough money in the account for this purchase"),
+    (3, "card", "BAD_REQUEST_ERROR", "payment_failed", "The validity date on this card is already over"),
+    (3, "card", "BAD_REQUEST_ERROR", "payment_failed", "The issuing bank refused to approve this transaction"),
+    (3, "netbanking", "BAD_REQUEST_ERROR", "payment_failed", "The bank's server did not respond"),
 ]
 AMOUNTS = [19900, 49900, 99900, 149900, 299900, 499900, 1499900, 2500000]  # paise
 AMOUNT_WEIGHTS = [15, 25, 20, 15, 10, 8, 5, 2]

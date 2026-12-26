@@ -1,4 +1,4 @@
-"""Stage 1, diagnosis: work out why a payment failed, using fixed rules on the gateway's error details.
+"""Stage 1, diagnosis: work out why a payment failed, fixed rules first, then AI for unclear cases.
 
 Run from the backend folder:
     python -m app.pipeline.diagnosis
@@ -8,9 +8,11 @@ from collections import Counter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import SessionLocal
 from app.models import AuditLog, Case, Payment
 from app.models.enums import AuditActor, AuditStage, CaseStatus, FailureType
+from app.services.llm import LLMUnavailable, classify_failure
 
 # The gateway's error_reason is the clearest signal, so it is checked first.
 REASONS = {
@@ -49,7 +51,8 @@ def diagnose(error_code: str | None, error_reason: str | None,
     return FailureType.unknown, "No rule matched the error details"
 
 
-def diagnose_case(db: Session, case: Case) -> FailureType:
+def _error_details(db: Session, case: Case) -> tuple[str | None, str | None, str | None]:
+    """Error code, reason and description of the latest attempt."""
     # Use the latest attempt. Its details were recorded in the audit log at ingestion.
     latest = db.scalar(
         select(AuditLog)
@@ -65,12 +68,13 @@ def diagnose_case(db: Session, case: Case) -> FailureType:
     else:
         query = query.where(Payment.id == case.payment_id)
     payment = db.scalar(query)
+    return (payment.error_code if payment else None,
+            details.get("error_reason"),
+            payment.error_description if payment else None)
 
-    failure_type, reason = diagnose(
-        payment.error_code if payment else None,
-        details.get("error_reason"),
-        payment.error_description if payment else None,
-    )
+
+def diagnose_case(db: Session, case: Case) -> FailureType:
+    failure_type, reason = diagnose(*_error_details(db, case))
     case.failure_type = failure_type
     case.status = CaseStatus.diagnosed
     db.add(AuditLog(merchant_id=case.merchant_id, case_id=case.id, stage=AuditStage.diagnosis,
@@ -87,9 +91,41 @@ def diagnose_pending(db: Session) -> Counter:
     return results
 
 
+def diagnose_unknown_with_ai(db: Session) -> Counter:
+    """Asks the AI about cases the rules could not explain. Each case is asked about only once."""
+    asked = select(AuditLog.case_id).where(
+        AuditLog.stage == AuditStage.diagnosis, AuditLog.actor == AuditActor.llm,
+        AuditLog.case_id.is_not(None))
+    cases = db.scalars(select(Case).where(
+        Case.status == CaseStatus.diagnosed, Case.failure_type == FailureType.unknown,
+        Case.id.not_in(asked))).all()
+
+    answers: dict = {}  # identical errors need only one request (saves the free quota)
+    results: Counter = Counter()
+    for case in cases:
+        error = _error_details(db, case)
+        if error not in answers:
+            print(f"Asking Gemini (request {len(answers) + 1})...", flush=True)
+            try:
+                answers[error] = classify_failure(*error)
+            except LLMUnavailable as problem:
+                print(f"AI step stopped, run again later. {problem}")
+                break
+        failure_type, explanation = answers[error]
+        case.failure_type = failure_type
+        db.add(AuditLog(merchant_id=case.merchant_id, case_id=case.id, stage=AuditStage.diagnosis,
+                        actor=AuditActor.llm, decision=failure_type.value, reason=explanation,
+                        details={"model": settings.gemini_model}))
+        db.commit()
+        results[failure_type.value] += 1
+    return results
+
+
 if __name__ == "__main__":
     with SessionLocal() as session:
-        counts = diagnose_pending(session)
-    print(f"Diagnosed {sum(counts.values())} cases")
-    for name, number in counts.most_common():
-        print(f"  {name}: {number}")
+        by_rules = diagnose_pending(session)
+        by_ai = diagnose_unknown_with_ai(session)
+    for title, counts in (("Rules diagnosed", by_rules), ("AI looked at", by_ai)):
+        print(f"{title} {sum(counts.values())} cases")
+        for name, number in counts.most_common():
+            print(f"  {name}: {number}")

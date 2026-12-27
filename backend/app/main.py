@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import auth, events, health, unsubscribe, webhooks
+from app.api import auth, dashboard, events, health, unsubscribe, webhooks
 from app.core.config import settings
 from app.workers.scheduler import start_scheduler
 
@@ -19,6 +19,7 @@ app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
 app.include_router(health.router)
 app.include_router(auth.router)
+app.include_router(dashboard.router)
 app.include_router(webhooks.router)
 app.include_router(events.router)
 app.include_router(unsubscribe.router)

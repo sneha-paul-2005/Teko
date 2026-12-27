@@ -51,7 +51,7 @@ svg{width:100%;height:190px;display:block}
 <div id="app" hidden>
 <header><b>Teko</b><input id="search" placeholder="Search by email on this page" aria-label="Search"><span id="hello"></span><small id="stamp" role="status"></small><button id="out">Log out</button></header>
 <div class="wrap">
-<nav aria-label="Shortcuts"><button class="on" data-f="" title="All cases">⌂</button><button data-f="escalated" title="Escalation queue">!</button><button id="refresh" title="Refresh">↻</button></nav>
+<nav aria-label="Shortcuts"><button class="on" data-f="" title="All cases">⌂</button><button data-f="escalated" title="Escalation queue">!</button><button id="refresh" title="Refresh">↻</button><button id="setup" title="Settings">⚙</button></nav>
 <main>
 <h1>My dashboard</h1>
 <div class="pills" id="pills"></div>
@@ -133,6 +133,25 @@ $('refresh').onclick=async()=>{
   catch(err){$('stamp').textContent='Could not refresh. Is the server running?'}
   b.disabled=false;
 };$('out').onclick=logout;
+const field=(id,label,v,type='number')=>`<p><label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(v)}"></p><br>`;
+$('setup').onclick=async()=>{
+  const s=await api('/settings');
+  $('drawer').innerHTML='<button id="x">Back</button><h1>Settings</h1><br>'+
+    field('retries','Attempts before giving up',s.max_retries)+
+    field('cool','Hours between messages',s.cooldown_hours)+
+    field('limit','Ask me above this amount (₹)',s.escalate_above_amount/100)+
+    field('hook',s.has_webhook_secret?'Webhook secret (saved, type to replace)':'Webhook secret','','password')+
+    `<p class="dim">Webhook address<br><small>${esc(s.webhook_url)}</small></p><br><button class="primary" id="save">Save settings</button> <span id="said" role="status"></span><h2><br>API key</h2><p class="dim">${s.api_key_prefix?'A key exists. Creating a new one stops the old one.':'Lets your website send payment events.'}</p><button id="key">Create new key</button><p id="shown" style="word-break:break-all"></p>`;
+  $('drawer').hidden=false;
+  $('x').onclick=()=>$('drawer').hidden=true;
+  $('save').onclick=async()=>{
+    try{
+      await api('/settings',{max_retries:+$('retries').value,cooldown_hours:+$('cool').value,escalate_above_amount:Math.round($('limit').value*100),webhook_secret:$('hook').value||null},'PUT');
+      $('said').textContent='Saved';
+    }catch(err){$('said').textContent='Not saved. Check the values; the secret needs 8 characters.'}
+  };
+  $('key').onclick=async()=>{$('shown').textContent='Copy it now, it is shown once: '+(await api('/settings/api-key',null,'POST')).api_key};
+};
 $('swap').onclick=()=>{signup=!signup;$('name').hidden=!signup;$('name').required=signup;$('go').textContent=signup?'Create account':'Log in';$('swap').textContent=signup?'I already have an account':'Create an account';$('error').textContent=''};
 $('login').onsubmit=async e=>{
   e.preventDefault();$('error').textContent='';

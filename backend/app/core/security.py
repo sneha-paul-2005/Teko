@@ -1,4 +1,5 @@
 """Security helpers: webhook signatures, password hashing and login tokens."""
+import base64
 import hashlib
 import hmac
 import secrets
@@ -6,6 +7,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import jwt
+from cryptography.fernet import Fernet, InvalidToken
 
 
 def sign_payload(body: bytes, secret: str) -> str:
@@ -52,3 +54,24 @@ def read_token(token: str, secret: str) -> uuid.UUID | None:
         return uuid.UUID(data["sub"])
     except (jwt.InvalidTokenError, ValueError):
         return None
+
+
+def _box(secret_key: str) -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret_key.encode()).digest()))
+
+
+def encrypt(value: str, secret_key: str) -> str:
+    """For secrets we must read back later. Changing SECRET_KEY makes old values unreadable."""
+    return _box(secret_key).encrypt(value.encode()).decode()
+
+
+def decrypt(value: str, secret_key: str) -> str:
+    try:
+        return _box(secret_key).decrypt(value.encode()).decode()
+    except InvalidToken:
+        return ""
+
+
+def hash_api_key(key: str) -> str:
+    # API keys are long and random, so a fast hash is safe (unlike passwords)
+    return hashlib.sha256(key.encode()).hexdigest()

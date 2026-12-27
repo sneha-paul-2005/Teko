@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import verify_signature
+from app.core.security import decrypt, verify_signature
 from app.models import Merchant
 from app.services.ingestion import ingest_razorpay_event
 
@@ -27,16 +27,18 @@ def razorpay_webhook(
     x_razorpay_event_id: str = Header(default=""),
     db: Session = Depends(get_db),
 ):
-    # TEMPORARY: one secret from .env. Each merchant gets an own encrypted secret in a later step.
-    secret = settings.razorpay_webhook_secret
+    merchant = db.get(Merchant, merchant_id)
+    if not merchant or not merchant.is_active:
+        raise HTTPException(404, "Unknown merchant")
+
+    if merchant.gateway_webhook_secret_enc:
+        secret = decrypt(merchant.gateway_webhook_secret_enc, settings.secret_key)
+    else:  # the shared .env secret is only for local testing, never for a live server
+        secret = settings.razorpay_webhook_secret if settings.environment == "development" else ""
     if not secret:
         raise HTTPException(503, "Webhook secret is not configured")
     if not verify_signature(body, x_razorpay_signature, secret):
         raise HTTPException(400, "Invalid signature")
-
-    merchant = db.get(Merchant, merchant_id)
-    if not merchant or not merchant.is_active:
-        raise HTTPException(404, "Unknown merchant")
 
     try:
         payload = json.loads(body)

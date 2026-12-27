@@ -109,7 +109,7 @@ def _process(db: Session, merchant: Merchant, key: str, payload: dict, source: s
         db.add(case)
         db.flush()
         decision = "case created"
-        reason = f"Razorpay reported payment {payment_id} as failed"
+        reason = f"Payment {payment_id} was reported as failed"
         status = "case_created"
 
     db.add(AuditLog(merchant_id=merchant.id, case_id=case.id, stage=AuditStage.ingestion,

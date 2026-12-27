@@ -20,6 +20,13 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     email_api_key: str = ""
     email_from: str = "recovery@example.com"
+    email_mode: str = "simulate"  # simulate, test or live
+    email_app_password: str = ""
+    email_test_to: str = ""
+    email_daily_limit: int = 10
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 465
+    public_url: str = "http://localhost:8000"
 
     secret_key: str = "change-me"
 

@@ -54,7 +54,7 @@ def test_opted_out_customer_is_not_contacted(db):
 
 
 def test_a_failed_send_goes_to_a_human(db, monkeypatch):
-    def broken(action):
+    def broken(*args):
         raise RuntimeError("mail server down")
 
     monkeypatch.setattr(executor, "deliver", broken)

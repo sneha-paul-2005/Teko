@@ -28,11 +28,34 @@ def _post(url: str, **kwargs) -> httpx.Response:
         return client.post(url, **kwargs)
 
 
-def classify_failure(error_code: str | None, error_reason: str | None,
-                     description: str | None) -> tuple[FailureType, str]:
+def _ask(prompt: str, config: dict) -> httpx.Response:
     if not settings.gemini_api_key:
         raise LLMUnavailable("GEMINI_API_KEY is empty")
+    try:
+        response = _post(
+            URL.format(model=settings.gemini_model),
+            headers={"x-goog-api-key": settings.gemini_api_key},
+            json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": config},
+            timeout=30,
+        )
+        response.raise_for_status()
+    except httpx.HTTPStatusError as error:
+        raise LLMUnavailable(f"Gemini returned {error.response.status_code}: "
+                             f"{error.response.text[:300]}") from error
+    except httpx.HTTPError as error:
+        raise LLMUnavailable(f"Could not reach Gemini: {type(error).__name__}") from error
+    return response
 
+
+def generate_text(prompt: str) -> str:
+    try:
+        return str(_ask(prompt, {}).json()["candidates"][0]["content"]["parts"][0]["text"])
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        raise LLMUnavailable("Gemini sent an unreadable answer") from error
+
+
+def classify_failure(error_code: str | None, error_reason: str | None,
+                     description: str | None) -> tuple[FailureType, str]:
     data = {"error_code": error_code, "error_reason": error_reason,
             "description": redact(description or "")[:500]}
     prompt = (
@@ -43,21 +66,7 @@ def classify_failure(error_code: str | None, error_reason: str | None,
         'Reply with JSON only: {"failure_type": "...", "explanation": "one short sentence"}\n'
         f"Data: {json.dumps(data)}"
     )
-    try:
-        response = _post(
-            URL.format(model=settings.gemini_model),
-            headers={"x-goog-api-key": settings.gemini_api_key},
-            json={"contents": [{"parts": [{"text": prompt}]}],
-                  "generationConfig": {"responseMimeType": "application/json"}},
-            timeout=30,
-        )
-        response.raise_for_status()
-    except httpx.HTTPStatusError as error:
-        raise LLMUnavailable(f"Gemini returned {error.response.status_code}: "
-                             f"{error.response.text[:300]}") from error
-    except httpx.HTTPError as error:
-        raise LLMUnavailable(f"Could not reach Gemini: {type(error).__name__}") from error
-
+    response = _ask(prompt, {"responseMimeType": "application/json"})
     try:
         text = response.json()["candidates"][0]["content"]["parts"][0]["text"]
         answer = json.loads(text)

@@ -1,4 +1,4 @@
-"""Stage 3, action: carry out scheduled actions. Sending is SIMULATED until email and links are built.
+"""Stage 3, action: carry out scheduled actions. Emails follow EMAIL_MODE; payment links come next.
 
 Run from the backend folder:
     python -m app.pipeline.executor          (only actions that are due)
@@ -14,22 +14,49 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.models import Action, Case, Customer, Merchant
-from app.models.enums import (ActionStatus, ActionType, AuditActor, AuditStage, CaseStatus)
+from app.models.enums import (ActionStatus, ActionType, AuditActor, AuditStage, CaseStatus,
+                              FailureType)
 from app.models.merchant import DEFAULT_POLICY
 from app.pipeline.auditor import record
+from app.services import email
 
-MESSAGES = {
-    ActionType.send_email: "Reminder email sent (simulated)",
-    ActionType.create_payment_link: "Payment link sent (simulated)",
-    ActionType.escalate: "Added to the human review queue",
-}
+def _sent_today(db: Session, now: datetime) -> int:
+    details = db.scalars(select(Action.detail).where(Action.status == ActionStatus.done,
+                                                     Action.executed_at > now - timedelta(days=1)))
+    return sum(1 for detail in details if detail and detail.get("sent"))
 
 
-def deliver(action: Action) -> dict:
-    """The only place that talks to the outside world. Real sending replaces this later."""
-    if action.action_type not in MESSAGES:
+def deliver(db: Session, action: Action, case: Case, customer: Customer | None, now: datetime) -> dict:
+    """The only place that talks to the outside world."""
+    if action.action_type == ActionType.escalate:
+        return {"sent": False}
+    if action.action_type not in (ActionType.send_email, ActionType.create_payment_link):
         raise ValueError(f"No handler for {action.action_type.value}")
-    return {"simulated": True}
+
+    mode = settings.email_mode
+    if mode == "test":
+        to = settings.email_test_to
+        if _sent_today(db, now) >= settings.email_daily_limit:
+            mode = "simulate"
+    elif mode == "live":
+        to = customer.email
+        if to.lower().endswith("@example.com"):  # made-up simulator addresses
+            mode = "simulate"
+    if mode not in ("test", "live") or not to:
+        return {"sent": False, "simulated": True}
+
+    merchant = db.get(Merchant, case.merchant_id)
+    email.send(email.build_email(to, merchant.name, case.amount_at_risk,
+                                 case.failure_type or FailureType.unknown, customer.id))
+    return {"sent": True, "mode": mode}
+
+
+def _message(action: Action, result: dict) -> str:
+    if action.action_type == ActionType.escalate:
+        return "Added to the human review queue"
+    if not result.get("sent"):
+        return "Email simulated, nothing was sent"
+    return "Email sent to the test address" if result.get("mode") == "test" else "Email sent to the customer"
 
 
 def _too_soon(db: Session, case: Case, now: datetime) -> datetime | None:
@@ -77,7 +104,12 @@ def execute(db: Session, action: Action, now: datetime, ignore_cooldown: bool = 
         return "postponed"
 
     try:
-        result = deliver(action)
+        result = deliver(db, action, case, customer, now)
+    except email.EmailUnavailable as error:
+        # Our problem, not the customer's: keep the action and try again soon.
+        action.scheduled_for = case.next_action_at = now + timedelta(minutes=15)
+        record(db, case, AuditStage.action, AuditActor.system, "delayed", str(error)[:300])
+        return "email_unavailable"
     except Exception as error:
         action.status = ActionStatus.failed
         action.detail = {**(action.detail or {}), "error": str(error)[:300]}
@@ -97,7 +129,7 @@ def execute(db: Session, action: Action, now: datetime, ignore_cooldown: bool = 
         # When to look at this case again if the customer has not paid
         case.next_action_at = now + timedelta(hours=policy["cooldown_hours"])
     record(db, case, AuditStage.action, AuditActor.system, action.action_type.value,
-           MESSAGES[action.action_type], result)
+           _message(action, result), result)
     return action.action_type.value
 
 
@@ -111,8 +143,11 @@ def execute_due(db: Session, now: datetime | None = None, include_future: bool =
     results: Counter = Counter()
     # One at a time, saved immediately: a crash or a second worker cannot repeat finished work.
     while action := db.scalar(query):
-        results[execute(db, action, now, ignore_cooldown=include_future)] += 1
+        outcome = execute(db, action, now, ignore_cooldown=include_future)
+        results[outcome] += 1
         db.commit()
+        if outcome == "email_unavailable":
+            break  # do not hammer the mail server with a wrong password
     return results
 
 

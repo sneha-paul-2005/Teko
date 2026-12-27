@@ -1,4 +1,4 @@
-"""Stage 3, action: carry out scheduled actions. Emails follow EMAIL_MODE; payment links come next.
+"""Stage 3, action: carry out scheduled actions. Emails follow EMAIL_MODE.
 
 Run from the backend folder:
     python -m app.pipeline.executor          (only actions that are due)
@@ -18,12 +18,26 @@ from app.models.enums import (ActionStatus, ActionType, AuditActor, AuditStage, 
                               FailureType)
 from app.models.merchant import DEFAULT_POLICY
 from app.pipeline.auditor import record
-from app.services import email
+from app.services import email, razorpay
 
 def _sent_today(db: Session, now: datetime) -> int:
     details = db.scalars(select(Action.detail).where(Action.status == ActionStatus.done,
                                                      Action.executed_at > now - timedelta(days=1)))
     return sum(1 for detail in details if detail and detail.get("sent"))
+
+
+def _payment_url(db: Session, action: Action, case: Case, merchant: Merchant) -> str | None:
+    """One link per case: a reminder reuses the link made earlier."""
+    if not razorpay.configured():
+        return None
+    for detail in db.scalars(select(Action.detail).where(Action.case_id == case.id)):
+        if detail and detail.get("payment_url"):
+            return detail["payment_url"]
+    url = razorpay.create_payment_link(
+        case.amount_at_risk, case.currency, f"Payment to {merchant.name}",
+        reference_id=action.id.hex, notes={"case_id": str(case.id)})
+    action.detail = {**(action.detail or {}), "payment_url": url}  # kept even if the email fails
+    return url
 
 
 def deliver(db: Session, action: Action, case: Case, customer: Customer | None, now: datetime) -> dict:
@@ -46,8 +60,9 @@ def deliver(db: Session, action: Action, case: Case, customer: Customer | None, 
         return {"sent": False, "simulated": True}
 
     merchant = db.get(Merchant, case.merchant_id)
+    url = _payment_url(db, action, case, merchant)
     email.send(email.build_email(to, merchant.name, case.amount_at_risk,
-                                 case.failure_type or FailureType.unknown, customer.id))
+                                 case.failure_type or FailureType.unknown, customer.id, url))
     return {"sent": True, "mode": mode}
 
 
@@ -105,11 +120,11 @@ def execute(db: Session, action: Action, now: datetime, ignore_cooldown: bool = 
 
     try:
         result = deliver(db, action, case, customer, now)
-    except email.EmailUnavailable as error:
+    except (email.EmailUnavailable, razorpay.RazorpayUnavailable) as error:
         # Our problem, not the customer's: keep the action and try again soon.
         action.scheduled_for = case.next_action_at = now + timedelta(minutes=15)
         record(db, case, AuditStage.action, AuditActor.system, "delayed", str(error)[:300])
-        return "email_unavailable"
+        return "service_unavailable"
     except Exception as error:
         action.status = ActionStatus.failed
         action.detail = {**(action.detail or {}), "error": str(error)[:300]}
@@ -146,8 +161,8 @@ def execute_due(db: Session, now: datetime | None = None, include_future: bool =
         outcome = execute(db, action, now, ignore_cooldown=include_future)
         results[outcome] += 1
         db.commit()
-        if outcome == "email_unavailable":
-            break  # do not hammer the mail server with a wrong password
+        if outcome == "service_unavailable":
+            break  # do not hammer a service with a wrong password or key
     return results
 
 

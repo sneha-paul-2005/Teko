@@ -62,7 +62,7 @@ def test_mail_problem_keeps_the_action_for_later(db, monkeypatch):
     monkeypatch.setattr(settings, "email_test_to", "me@test.local")
     before = acted()
     results = execute_due(db, include_future=True)
-    assert results["email_unavailable"] == 1
+    assert results["service_unavailable"] == 1
     assert acted() == before  # nothing is marked as contacted
 
 

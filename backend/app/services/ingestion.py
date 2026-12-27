@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models import AuditLog, Case, Customer, Merchant, Payment, RawEvent
 from app.models.enums import AuditActor, AuditStage, CaseKind, CaseStatus, PaymentStatus
+from app.services.recovery import SUCCESS_EVENTS, find_paid_case, resolve
 
 FINISHED = (CaseStatus.resolved, CaseStatus.closed)
 
@@ -35,6 +36,15 @@ def _process(db: Session, merchant: Merchant, key: str, payload: dict, source: s
     db.add(raw)
     db.flush()
 
+    if event_type in SUCCESS_EVENTS:
+        case, amount, paid_id = find_paid_case(db, merchant, payload)
+        if not case:
+            return {"status": "ignored"}
+        raw.processed = True
+        status = resolve(db, case, amount, paid_id)
+        db.flush()
+        return {"status": status, "case_id": str(case.id)}
+
     if event_type != "payment.failed":
         return {"status": "ignored"}  # saved, but nothing to recover
 
@@ -54,6 +64,14 @@ def _process(db: Session, merchant: Merchant, key: str, payload: dict, source: s
 
     customer = _find_or_create_customer(db, merchant, entity)
     order_id = entity.get("order_id")
+
+    # A late "failed" message must not restart chasing someone who has already paid.
+    if order_id and db.scalar(
+        select(Case.id).join(Payment, Case.payment_id == Payment.id).where(
+            Case.merchant_id == merchant.id, Payment.gateway_order_id == order_id,
+            Case.status == CaseStatus.resolved).limit(1)
+    ):
+        return {"status": "ignored"}
 
     # A customer may fail several times on one order. That is still one case.
     open_case = None

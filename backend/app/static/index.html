@@ -1,0 +1,146 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Teko dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{font-family:Poppins,sans-serif;color:#f4efff;min-height:100vh;background:radial-gradient(circle at 70% 0,#3b1a6e,#170a33 55%,#0d0620) fixed}
+[hidden]{display:none!important}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid #ffffff22;background:#ffffff0a;border-radius:99px;padding:8px 20px}
+button.on,.primary{background:#9b5cff;border-color:#9b5cff}
+:focus-visible{outline:2px solid #e2ccff;outline-offset:2px}
+input{background:#ffffff0f;border:1px solid #ffffff1a;border-radius:99px;padding:10px 18px;width:100%}
+.card{background:#ffffff0d;border:1px solid #ffffff12;border-radius:18px;padding:18px;min-width:0}
+h1{font-weight:300;font-size:2.2rem}h2{font-weight:400;font-size:1.05rem;margin-bottom:10px}
+small,.dim{color:#bbaedb}
+#login{max-width:360px;margin:12vh auto;display:grid;gap:12px;padding:28px}
+header{display:flex;gap:20px;align-items:center;padding:20px 28px}
+header b{font-size:1.3rem;font-weight:600}header input{max-width:320px}
+header span{margin-left:auto}
+#app{max-width:1280px;margin:auto}
+.wrap{display:grid;grid-template-columns:52px minmax(0,1fr) 340px;gap:22px;padding:0 28px 28px}
+nav{display:grid;gap:10px;align-content:start;justify-items:center;padding:10px 0;background:#ffffff0a;border-radius:99px;align-self:start}
+nav button{width:40px;height:40px;padding:0;border:0}
+.pills{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}
+.big{font-size:2.1rem;font-weight:600}
+.bar{height:8px;border-radius:9px;background:#ffffff1a;margin:12px 0;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#7c3aed,#d8b4fe)}
+.donut{width:100px;height:100px;border-radius:50%;flex:none;mask:radial-gradient(circle,#0000 55%,#000 56%)}
+.row{display:flex;gap:14px;align-items:center}
+.hero{background:linear-gradient(135deg,#6d28d9,#3b1785);margin-bottom:18px}
+.item{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;border:0;background:none;border-radius:12px;padding:10px 6px}
+.item:hover{background:#ffffff0f}
+.item>:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.item small{display:block}
+svg{width:100%;height:190px;display:block}
+.days{display:flex;justify-content:space-between;font-size:.75rem}
+#drawer{position:fixed;inset:0 0 0 auto;width:min(460px,100%);background:#1c0d3d;padding:24px;overflow:auto;box-shadow:-20px 0 60px #0008}
+#drawer li{margin:14px 0 0 16px}
+.err{color:#ffb4c8}
+@media(max-width:1000px){.wrap{grid-template-columns:minmax(0,1fr);padding:0 14px 20px}nav{display:none}header{flex-wrap:wrap;padding:14px}}
+@media(max-width:600px){.two{grid-template-columns:1fr}}
+</style></head><body>
+<form id="login" class="card">
+<h1>Teko</h1><small>Recover failed payments</small>
+<input id="name" placeholder="Business name" aria-label="Business name" hidden>
+<input id="email" type="email" placeholder="Email" aria-label="Email" required>
+<input id="password" type="password" placeholder="Password" aria-label="Password" required>
+<button class="primary" id="go">Log in</button>
+<button type="button" id="swap">Create an account</button>
+<div class="err" id="error" role="alert"></div>
+</form>
+<div id="app" hidden>
+<header><b>Teko</b><input id="search" placeholder="Search by email on this page" aria-label="Search"><span id="hello"></span><small id="stamp" role="status"></small><button id="out">Log out</button></header>
+<div class="wrap">
+<nav aria-label="Shortcuts"><button class="on" data-f="" title="All cases">⌂</button><button data-f="escalated" title="Escalation queue">!</button><button id="refresh" title="Refresh">↻</button></nav>
+<main>
+<h1>My dashboard</h1>
+<div class="pills" id="pills"></div>
+<section class="card"><h2>Failed payments, last 7 days</h2><div id="chart"></div></section>
+<div class="two">
+<section class="card"><h2>Recovery rate</h2><div class="bar"><i id="fill"></i></div><div class="big" id="rate"></div><small id="riskline"></small></section>
+<section class="card"><h2>Why payments failed</h2><div class="row"><div class="donut" id="donut"></div><small id="legend"></small></div></section>
+</div>
+<section class="card"><h2>Still to recover</h2><div class="row"><div><div class="big" id="pending"></div><small>In progress</small></div><div style="margin-left:auto"><div class="big" id="escalated"></div><small>Waiting for you</small></div></div></section>
+</main>
+<aside>
+<section class="card hero"><small>Total recovered</small><div class="big" id="recovered"></div><small id="count"></small></section>
+<section class="card"><h2 id="listtitle">Recent cases</h2><div id="list"></div><div class="row"><button id="prev">Newer</button><button id="next">Older</button></div></section>
+</aside>
+</div></div>
+<aside id="drawer" hidden aria-label="Case history"></aside>
+<script>
+const $=id=>document.getElementById(id);
+// Names, emails and reasons come from outside, so always escape them
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const rs=p=>'₹'+(p/100).toLocaleString('en-IN');
+const nice=s=>esc(String(s||'not diagnosed').replaceAll('_',' '));
+let token=sessionStorage.getItem('token'),filter='',offset=0,items=[],total=0,signup=false;
+
+async function api(path,body,method){
+  const r=await fetch(path,{method:method||(body?'POST':'GET'),headers:{'Content-Type':'application/json',...(token&&{Authorization:'Bearer '+token})},body:body&&JSON.stringify(body)});
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok){
+    if(r.status===401&&!path.startsWith('/auth/login'))logout();
+    throw Error(typeof data.detail==='string'?data.detail:'Check the details. A password needs at least 8 characters.');
+  }
+  return data;
+}
+function logout(){sessionStorage.clear();token=null;$('app').hidden=$('drawer').hidden=true;$('login').hidden=false}
+async function load(){
+  const [me,s]=await Promise.all([api('/auth/me'),api('/dashboard/summary')]);
+  $('login').hidden=true;$('app').hidden=false;
+  $('hello').textContent='Hi '+me.name+'!';
+  $('recovered').textContent=rs(s.recovered);$('count').textContent=s.total_cases+' cases in all';
+  $('rate').textContent=s.recovery_rate+'%';$('fill').style.width=s.recovery_rate+'%';
+  $('riskline').textContent=rs(s.recovered)+' of '+rs(s.at_risk);
+  $('pending').textContent=rs(s.pending);$('escalated').textContent=rs(s.escalated);
+  const types=Object.entries(s.by_failure_type),colors=['#a855f7','#d8b4fe','#7c3aed','#f0abfc','#6366f1','#c4b5fd'];
+  let at=0;
+  $('donut').style.background='conic-gradient('+(types.map(([,n],i)=>colors[i%6]+' '+at+'% '+(at+=100*n/s.total_cases)+'%').join()||'#fff2 0 100%')+')';
+  $('legend').innerHTML=types.map(([k,n],i)=>`<div><b style="color:${colors[i%6]}">●</b> ${nice(k)} (${Math.round(100*n/s.total_cases)}%)</div>`).join('')||'No cases yet';
+  const max=Math.max(1,...s.daily.map(d=>d[1])),p=s.daily.map((d,i)=>[i*100,180-160*d[1]/max]);
+  const line=p.map(([x,y],i)=>i?`C${x-50} ${p[i-1][1]} ${x-50} ${y} ${x} ${y}`:`M${x} ${y}`).join('');
+  $('chart').innerHTML=`<small>Highest day: ${rs(max>1?max:0)}</small><svg viewBox="0 0 600 190" preserveAspectRatio="none" role="img" aria-label="Failed amount per day"><defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#a855f7"/><stop offset="1" stop-color="#a855f7" stop-opacity="0"/></linearGradient></defs><path d="${line}V190H0Z" fill="url(#g)"/><path d="${line}" fill="none" stroke="#d8b4fe" stroke-width="3" vector-effect="non-scaling-stroke"/></svg><div class="days dim">${s.daily.map(d=>`<span title="${rs(d[1])}">${esc(d[0])}</span>`).join('')}</div>`;
+  await loadList();
+}
+async function loadList(){
+  const page=await api(`/cases?limit=8&offset=${offset}`+(filter&&'&status='+filter));
+  items=page.items;total=page.total;draw();
+}
+function draw(){
+  const q=$('search').value.toLowerCase();
+  $('listtitle').textContent=filter==='escalated'?'Escalation queue':'Recent cases';
+  $('list').innerHTML=items.filter(c=>(c.customer_email||'').toLowerCase().includes(q)).map(c=>`<button class="item" data-id="${esc(c.id)}"><span>${esc(c.customer_email||'No email')}<small>${nice(c.failure_type)}, ${nice(c.status)}</small></span><span>${rs(c.amount_at_risk)}</span></button>`).join('')||'<p class="dim">No cases here.</p>';
+  $('prev').disabled=!offset;$('next').disabled=offset+8>=total;
+  document.querySelectorAll('[data-f]').forEach(b=>b.classList.toggle('on',b.dataset.f===filter));
+}
+function show(c){
+  const open=!['resolved','closed'].includes(c.status);
+  $('drawer').innerHTML=`<button id="x">Back</button><h1>${rs(c.amount_at_risk)}</h1><p class="dim">${esc(c.customer_email)}<br>${nice(c.status)}, ${c.attempts} attempts</p><ol>${c.timeline.map(e=>`<li>${nice(e.decision)}<br><small>${esc(e.reason)}<br>${new Date(e.at).toLocaleString('en-IN')}, ${nice(e.stage)} by ${nice(e.actor)}</small></li>`).join('')}</ol>${open?'<br><button class="primary" id="close">Close case</button>':''}`;
+  $('drawer').hidden=false;
+  $('x').onclick=()=>$('drawer').hidden=true;
+  if(open)$('close').onclick=async()=>{if($('close').textContent==='Close case'){$('close').textContent='Click again to close';return}show(await api(`/cases/${c.id}/close`,null,'POST'));load()};
+}
+$('pills').innerHTML=[['','All'],['acted','Contacted'],['decided','Scheduled'],['escalated','Escalated'],['resolved','Recovered'],['closed','Closed']].map(([v,t])=>`<button data-f="${v}">${t}</button>`).join('');
+document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{filter=b.dataset.f;offset=0;loadList()});
+$('list').onclick=async e=>{const b=e.target.closest('[data-id]');if(b)show(await api('/cases/'+b.dataset.id))};
+$('search').oninput=draw;
+$('prev').onclick=()=>{offset-=8;loadList()};
+$('next').onclick=()=>{offset+=8;loadList()};
+$('refresh').onclick=async()=>{
+  const b=$('refresh');b.disabled=true;$('stamp').textContent='Refreshing…';
+  try{await load();$('stamp').textContent='Updated at '+new Date().toLocaleTimeString('en-IN')}
+  catch(err){$('stamp').textContent='Could not refresh. Is the server running?'}
+  b.disabled=false;
+};$('out').onclick=logout;
+$('swap').onclick=()=>{signup=!signup;$('name').hidden=!signup;$('name').required=signup;$('go').textContent=signup?'Create account':'Log in';$('swap').textContent=signup?'I already have an account':'Create an account';$('error').textContent=''};
+$('login').onsubmit=async e=>{
+  e.preventDefault();$('error').textContent='';
+  try{
+    const body={email:$('email').value,password:$('password').value,...(signup&&{name:$('name').value})};
+    token=(await api(signup?'/auth/signup':'/auth/login',body)).access_token;
+    sessionStorage.setItem('token',token);$('password').value='';offset=0;await load();
+  }catch(err){$('error').textContent=err.message}
+};
+if(token)load().catch(logout);
+</script></body></html>

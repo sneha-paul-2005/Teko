@@ -1,6 +1,6 @@
 """Data for the merchant dashboard. Every query is filtered by the logged-in merchant."""
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
@@ -36,6 +36,19 @@ def _own_case(db: Session, merchant: Merchant, case_id: uuid.UUID) -> Case:
     return case
 
 
+def _daily(db: Session, merchant: Merchant) -> list[tuple[str, int]]:
+    india = timedelta(hours=5, minutes=30)
+    today = (datetime.now(timezone.utc) + india).date()
+    days = {today - timedelta(days=n): 0 for n in range(6, -1, -1)}
+    since = datetime.now(timezone.utc) - timedelta(days=8)
+    for created, amount in db.execute(select(Case.created_at, Case.amount_at_risk).where(
+            Case.merchant_id == merchant.id, Case.created_at >= since)):
+        day = (_utc(created) + india).date()
+        if day in days:
+            days[day] += amount
+    return [(day.strftime("%d %b"), amount) for day, amount in days.items()]
+
+
 @router.get("/dashboard/summary", response_model=Summary)
 def summary(merchant: Merchant = Depends(current_merchant), db: Session = Depends(get_db)):
     mine = Case.merchant_id == merchant.id
@@ -55,6 +68,7 @@ def summary(merchant: Merchant = Depends(current_merchant), db: Session = Depend
                                                 CaseStatus.decided, CaseStatus.acted)),
         escalated=amounts.get(CaseStatus.escalated, 0),
         closed=amounts.get(CaseStatus.closed, 0),
+        daily=_daily(db, merchant),
         recovery_rate=round(100 * recovered / at_risk, 1) if at_risk else 0.0,
     )
 

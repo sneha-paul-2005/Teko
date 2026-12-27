@@ -1,6 +1,9 @@
 from contextlib import asynccontextmanager
 
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 
 from app.api import auth, dashboard, events, health, unsubscribe, webhooks
 from app.core.config import settings
@@ -23,3 +26,8 @@ app.include_router(dashboard.router)
 app.include_router(webhooks.router)
 app.include_router(events.router)
 app.include_router(unsubscribe.router)
+
+
+@app.get("/", include_in_schema=False)
+def website():
+    return FileResponse(Path(__file__).parent / "static" / "index.html")

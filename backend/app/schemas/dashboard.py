@@ -15,6 +15,7 @@ class Summary(BaseModel):
     escalated: int      # waiting for a person
     closed: int         # given up
     recovery_rate: float  # recovered as a percentage of at_risk
+    daily: list[tuple[str, int]]  # failed amount per day, last 7 days (Indian time)
 
 
 class CaseRow(BaseModel):

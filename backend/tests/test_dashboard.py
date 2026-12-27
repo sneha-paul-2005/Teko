@@ -59,3 +59,10 @@ def test_another_merchant_sees_nothing(setup):
     assert other.get(f"/cases/{case_id}").status_code == 404
     assert other.post(f"/cases/{case_id}/close").status_code == 404
     assert TestClient(app).get("/cases").status_code == 401
+
+
+def test_website_and_daily_chart(setup):
+    mine, _, _ = setup
+    assert "Teko" in TestClient(app).get("/").text
+    daily = mine.get("/dashboard/summary").json()["daily"]
+    assert len(daily) == 7 and daily[-1][1] > 0

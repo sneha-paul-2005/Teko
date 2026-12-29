@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     secret_key: str = "change-me"
 
     scheduler_enabled: bool = True
+    allow_signup: bool = True  # turn off on a public demo so strangers cannot use your email account
     scheduler_minutes: int = 5
 
     model_config = SettingsConfigDict(env_file=(BACKEND_DIR.parent / ".env", BACKEND_DIR / ".env"), extra="ignore")

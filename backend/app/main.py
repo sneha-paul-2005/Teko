@@ -7,11 +7,15 @@ from fastapi.responses import FileResponse
 
 from app.api import auth, dashboard, events, health, settings as merchant_settings, unsubscribe, webhooks
 from app.core.config import settings
+from app.core.limits import protect
 from app.workers.scheduler import start_scheduler
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Never start a real server with a guessable secret
+    if settings.environment != "development" and len(settings.secret_key) < 32:
+        raise RuntimeError("Set SECRET_KEY to at least 32 random characters")
     scheduler = start_scheduler() if settings.scheduler_enabled else None
     yield
     if scheduler:
@@ -19,6 +23,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
+app.middleware("http")(protect)
 
 app.include_router(health.router)
 app.include_router(auth.router)

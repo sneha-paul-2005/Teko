@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import current_merchant, signing_secret
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import create_token, hash_password, verify_password
 from app.models import Merchant
@@ -17,6 +18,8 @@ DUMMY_HASH = hash_password("not-a-real-password")
 
 @router.post("/signup", response_model=Token, status_code=201)
 def signup(data: Signup, db: Session = Depends(get_db)):
+    if not settings.allow_signup:
+        raise HTTPException(403, "New accounts are closed on this server")
     secret = signing_secret()
     merchant = Merchant(name=data.name.strip(), email=data.email, password_hash=hash_password(data.password))
     db.add(merchant)

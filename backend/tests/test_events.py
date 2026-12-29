@@ -5,7 +5,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.config import settings
 from app.core.database import Base, get_db
-from app.core.security import create_token, sign_payload
+from app.core.security import create_token, encrypt, sign_payload
 from app.main import app
 from app.models import Merchant
 
@@ -44,3 +44,17 @@ def test_api_key_settings_and_events():
             "X-Razorpay-Signature": sign_payload(body, "merchant-own-secret")})
         assert hook.status_code == 200
     app.dependency_overrides.clear()
+
+
+def test_each_merchant_uses_their_own_razorpay_keys(monkeypatch):
+    from app.services import razorpay
+
+    merchant = Merchant(name="Shop", email="s@x.com", password_hash="x")
+    monkeypatch.setattr(settings, "razorpay_key_id", "rzp_test_shared")
+    monkeypatch.setattr(settings, "razorpay_key_secret", "shared-secret")
+    monkeypatch.setattr(settings, "environment", "production")
+    assert razorpay.keys_for(merchant) is None  # never borrow another account on a live server
+
+    merchant.gateway_key_id = "rzp_test_own"
+    merchant.gateway_key_secret_enc = encrypt("own-secret", settings.secret_key)
+    assert razorpay.keys_for(merchant) == ("rzp_test_own", "own-secret")

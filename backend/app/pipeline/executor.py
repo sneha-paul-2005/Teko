@@ -28,14 +28,15 @@ def _sent_today(db: Session, now: datetime) -> int:
 
 def _payment_url(db: Session, action: Action, case: Case, merchant: Merchant) -> str | None:
     """One link per case: a reminder reuses the link made earlier."""
-    if not razorpay.configured():
+    keys = razorpay.keys_for(merchant)
+    if not keys:
         return None
     for detail in db.scalars(select(Action.detail).where(Action.case_id == case.id)):
         if detail and detail.get("payment_url"):
             return detail["payment_url"]
     url = razorpay.create_payment_link(
         case.amount_at_risk, case.currency, f"Payment to {merchant.name}",
-        reference_id=action.id.hex, notes={"case_id": str(case.id)})
+        reference_id=action.id.hex, notes={"case_id": str(case.id)}, keys=keys)
     action.detail = {**(action.detail or {}), "payment_url": url}  # kept even if the email fails
     return url
 

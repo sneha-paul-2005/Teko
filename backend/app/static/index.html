@@ -141,14 +141,16 @@ $('setup').onclick=async()=>{
     field('cool','Hours between messages',s.cooldown_hours)+
     field('limit','Ask me above this amount (₹)',s.escalate_above_amount/100)+
     field('hook',s.has_webhook_secret?'Webhook secret (saved, type to replace)':'Webhook secret','','password')+
+    field('rid','Razorpay key ID',s.razorpay_key_id,'text')+
+    field('rsecret',s.has_razorpay_secret?'Razorpay key secret (saved, type to replace)':'Razorpay key secret','','password')+
     `<p class="dim">Webhook address<br><small>${esc(s.webhook_url)}</small></p><br><button class="primary" id="save">Save settings</button> <span id="said" role="status"></span><h2><br>API key</h2><p class="dim">${s.api_key_prefix?'A key exists. Creating a new one stops the old one.':'Lets your website send payment events.'}</p><button id="key">Create new key</button><p id="shown" style="word-break:break-all"></p>`;
   $('drawer').hidden=false;
   $('x').onclick=()=>$('drawer').hidden=true;
   $('save').onclick=async()=>{
     try{
-      await api('/settings',{max_retries:+$('retries').value,cooldown_hours:+$('cool').value,escalate_above_amount:Math.round($('limit').value*100),webhook_secret:$('hook').value||null},'PUT');
+      await api('/settings',{max_retries:+$('retries').value,cooldown_hours:+$('cool').value,escalate_above_amount:Math.round($('limit').value*100),webhook_secret:$('hook').value||null,razorpay_key_id:$('rid').value.trim()||null,razorpay_key_secret:$('rsecret').value.trim()||null},'PUT');
       $('said').textContent='Saved';
-    }catch(err){$('said').textContent='Not saved. Check the values; the secret needs 8 characters.'}
+    }catch(err){$('said').textContent='Not saved. Check the values. Secrets need 8 characters, and a new key ID needs its secret.'}
   };
   $('key').onclick=async()=>{$('shown').textContent='Copy it now, it is shown once: '+(await api('/settings/api-key',null,'POST')).api_key};
 };

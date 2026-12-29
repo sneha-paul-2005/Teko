@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -10,6 +11,16 @@ class Settings(BaseSettings):
     environment: str = "development"
 
     database_url: str = "postgresql+psycopg2://teko:teko@localhost:5432/teko"
+
+    @field_validator("database_url")
+    @classmethod
+    def use_installed_driver(cls, url: str) -> str:
+        # Hosts give "postgresql://..."; newer SQLAlchemy would then look for a driver we do not install
+        url = url.strip()
+        for prefix in ("postgresql://", "postgres://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg2://" + url[len(prefix):]
+        return url
 
     razorpay_key_id: str = ""
     razorpay_key_secret: str = ""

@@ -10,6 +10,7 @@ def no_outside_calls(monkeypatch):
     limits.hits.clear()
     monkeypatch.setattr(settings, "allow_signup", True)
     monkeypatch.setattr(settings, "email_mode", "simulate")
+    monkeypatch.setattr(settings, "email_api_key", "")
     monkeypatch.setattr(settings, "secret_key", "test-secret-key-that-is-long-enough-123")
     monkeypatch.setattr(settings, "gemini_api_key", "")
     monkeypatch.setattr(settings, "razorpay_key_id", "")

@@ -14,6 +14,8 @@ import sys
 import uuid
 from email.message import EmailMessage
 
+import httpx
+
 from app.core.config import settings
 from app.core.security import sign_payload
 from app.models.enums import FailureType
@@ -75,7 +77,25 @@ def build_email(to: str, merchant_name: str, amount: int, failure_type: FailureT
     return message
 
 
+def _send_by_api(message: EmailMessage) -> None:
+    """Brevo over HTTPS, for hosts that block the normal email ports (such as Render's free plan)."""
+    try:
+        response = httpx.post("https://api.brevo.com/v3/smtp/email", timeout=30,
+                              headers={"api-key": settings.email_api_key},
+                              json={"sender": {"email": settings.email_from},
+                                    "to": [{"email": message["To"]}], "subject": message["Subject"],
+                                    "textContent": message.get_content()})
+        response.raise_for_status()
+    except httpx.HTTPStatusError as error:
+        raise EmailUnavailable(f"Brevo returned {error.response.status_code}: "
+                               f"{error.response.text[:200]}") from error
+    except httpx.HTTPError as error:
+        raise EmailUnavailable(f"Could not reach Brevo: {type(error).__name__}") from error
+
+
 def send(message: EmailMessage) -> None:
+    if settings.email_api_key:
+        return _send_by_api(message)
     password = settings.email_app_password.replace(" ", "")
     if not password:
         raise EmailUnavailable("EMAIL_APP_PASSWORD is empty")

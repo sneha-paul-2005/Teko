@@ -84,3 +84,19 @@ def test_unsubscribe_needs_the_button_and_the_right_token(db):
     assert client.post(f"/unsubscribe/{customer.id}/wrong").status_code == 404
     assert client.post(url).status_code == 200 and customer.opted_out
     app.dependency_overrides.clear()
+
+
+def test_api_key_switches_to_https_sending(monkeypatch):
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(kwargs["json"])
+        return email.httpx.Response(201, request=email.httpx.Request("POST", url))
+
+    monkeypatch.setattr(settings, "email_api_key", "key")
+    monkeypatch.setattr(email.httpx, "post", post)
+    message = email.EmailMessage()
+    message["To"], message["Subject"] = "me@test.local", "Hi"
+    message.set_content("Hello")
+    email.send(message)
+    assert calls[0]["to"] == [{"email": "me@test.local"}]
